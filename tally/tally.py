@@ -22,7 +22,9 @@
 # ======================================================================================================================
 # Imports
 # ----------------------------------------------------------------------------------------------------------------------
+import logging
 import time
+import click
 from obswebsocket import obsws, events, requests
 
 from tally.light import TallyLight
@@ -59,7 +61,7 @@ def update():
 def on_preview(message):
     scene = message.getSceneName()
     selected = scene == settings.obs_scene
-    #  print(f"Preview: {selected}")
+    logging.debug("Preview: %s", selected)
     global state
     if state == TallyState.Idle and selected:
         state = TallyState.Preview
@@ -73,7 +75,7 @@ def on_preview(message):
 def on_program(message):
     scene = message.getSceneName()
     selected = scene == settings.obs_scene
-#    print(f"Program: {selected}")
+    logging.debug("Program: %s", selected)
     global state
     if selected:
         state = TallyState.Program
@@ -88,18 +90,27 @@ def on_program(message):
 # ======================================================================================================================
 # Main Function
 # ----------------------------------------------------------------------------------------------------------------------
-def main():
+@click.command()
+@click.option('--verbose', '-v', count=True, help='Increase output verbosity (e.g., -v, -vv, -vvv)')
+def main(verbose: int):
+    levels = [logging.WARNING, logging.INFO, logging.DEBUG]
+    level = levels[min(len(levels) - 1, verbose)]
+    logging.basicConfig(level=level)
+
+    print('Initializing...')
+
     client.register(on_program, events.CurrentProgramSceneChanged)
     client.register(on_preview, events.CurrentPreviewSceneChanged)
     client.connect()
 
+    global state
     if client.call(requests.GetCurrentProgramScene()).getSceneName() == settings.obs_scene:
         state = TallyState.Program
     elif client.call(requests.GetCurrentPreviewScene()).getSceneName() == settings.obs_scene:
         state = TallyState.Preview
     else:
         state = TallyState.Idle
-    print('Read state:', state)
+    logging.info("Read state: %s", state)
 
     update()
 
@@ -109,7 +120,7 @@ def main():
     try:
         while True:
             time.sleep(5)
-        #    print(state)
+            logging.debug("Current state: %s", state)
     except KeyboardInterrupt:
         pass
 

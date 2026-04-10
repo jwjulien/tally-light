@@ -22,6 +22,8 @@
 # ======================================================================================================================
 # Imports
 # ----------------------------------------------------------------------------------------------------------------------
+import logging
+
 import serial
 import sys
 
@@ -39,8 +41,8 @@ class TallyLight:
         try:
             self._serial = serial.Serial(device, baudrate, timeout=1)
         except serial.SerialException as e:
-            print(f"Error opening serial port {device}: {e}", file=sys.stderr)
-            raise
+            logging.exception(f"Error opening serial port")
+            raise e
 
 
 # ----------------------------------------------------------------------------------------------------------------------
