@@ -1,0 +1,4 @@
+#!/bin/bash
+cd /home/jared/tally
+#source .venv/bin/activate
+.venv/bin/python tally.py
