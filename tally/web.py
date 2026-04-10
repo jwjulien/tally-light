@@ -25,6 +25,9 @@
 import logging
 import threading
 import urllib.parse
+import socket
+import ipaddress
+import concurrent.futures
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from tally.settings import settings, update_env_file
@@ -58,7 +61,10 @@ HTML_TEMPLATE = """
             <input type="text" name="OBS_SCENE" value="{obs_scene}">
 
             <label>OBS IP:</label>
-            <input type="text" name="OBS_IP" value="{obs_ip}">
+            <input type="text" name="OBS_IP" value="{obs_ip}" list="obs-ips">
+            <datalist id="obs-ips">
+                {ip_options}
+            </datalist>
 
             <label>OBS Port:</label>
             <input type="number" name="OBS_PORT" value="{obs_port}">
@@ -83,6 +89,54 @@ HTML_TEMPLATE = """
 
 
 # ======================================================================================================================
+# Network Discovery
+# ----------------------------------------------------------------------------------------------------------------------
+def get_local_ip():
+    """Finds the primary local IP address of this machine."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(('10.255.255.255', 1))
+        ip = s.getsockname()[0]
+    except Exception:
+        ip = '127.0.0.1'
+    finally:
+        s.close()
+    return ip
+
+def scan_ip(ip, port):
+    """Attempts a quick socket connection to determine if a port is open."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.settimeout(0.05)  # Fast timeout for local network
+            if s.connect_ex((str(ip), port)) == 0:
+                return str(ip)
+    except Exception:
+        pass
+    return None
+
+def discover_obs_ips(port):
+    """Scans the local /24 subnet for open ports matching the OBS websocket."""
+    local_ip = get_local_ip()
+    if local_ip == '127.0.0.1':
+        return []
+
+    try:
+        network = ipaddress.IPv4Network(f"{local_ip}/24", strict=False)
+    except ValueError:
+        return []
+
+    logging.debug("Scanning local subnet %s for OBS instances on port %s...", network, port)
+    discovered = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=200) as executor:
+        futures = [executor.submit(scan_ip, ip, port) for ip in network.hosts()]
+        for future in concurrent.futures.as_completed(futures):
+            result = future.result()
+            if result:
+                discovered.append(result)
+    return discovered
+
+
+# ======================================================================================================================
 # HTTP Handler
 # ----------------------------------------------------------------------------------------------------------------------
 class SettingsHandler(BaseHTTPRequestHandler):
@@ -90,13 +144,19 @@ class SettingsHandler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-type", "text/html")
         self.end_headers()
+
+        # Scan network and build combobox options
+        discovered_ips = discover_obs_ips(settings.obs_port)
+        ip_options = "\n                ".join(f'<option value="{ip}">' for ip in discovered_ips)
+
         html = HTML_TEMPLATE.format(
             obs_scene=settings.obs_scene,
             obs_ip=settings.obs_ip,
             obs_port=settings.obs_port,
             obs_secret=settings.obs_secret,
             tally_device=settings.tally_device,
-            tally_baudrate=settings.tally_baudrate
+            tally_baudrate=settings.tally_baudrate,
+            ip_options=ip_options
         )
         self.wfile.write(html.encode('utf-8'))
 
