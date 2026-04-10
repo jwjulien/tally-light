@@ -1,0 +1,17 @@
+[project]
+name = "tally"
+version = "0.1.0"
+description = "Control script to connect with OBS on network and operate a tally light for this scene."
+authors = [
+    {name = "Jared Julien",email = "jaredjulien@gmail.com"}
+]
+license = {text = "MIT"}
+readme = "README.md"
+requires-python = ">=3.10,<4.0"
+dependencies = [
+]
+
+
+[build-system]
+requires = ["poetry-core>=2.0.0,<3.0.0"]
+build-backend = "poetry.core.masonry.api"
