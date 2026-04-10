@@ -25,6 +25,7 @@
 import logging
 import threading
 import time
+import socket
 import click
 from obswebsocket import obsws, events, requests
 from watchdog.observers import Observer
@@ -33,6 +34,7 @@ from watchdog.events import FileSystemEventHandler
 from tally.light import TallyLight
 from tally.settings import settings, reload_settings
 from tally.types import Color, TallyState
+from tally.web import start_server
 
 
 
@@ -45,6 +47,7 @@ class TallyController:
 
     def __init__(self):
         logging.info("Initializing Tally Controller...")
+        logging.info("Current Hostname: %s", socket.gethostname())
         self.state = TallyState.Idle
         self.tally: TallyLight | None = None
         self.client: obsws | None = None
@@ -142,7 +145,8 @@ class EnvFileEventHandler(FileSystemEventHandler):
 # ----------------------------------------------------------------------------------------------------------------------
 @click.command()
 @click.option('--verbose', '-v', count=True, help='Increase output verbosity (e.g., -v, -vv, -vvv)')
-def main(verbose: int):
+@click.option('--web-port', '-w', type=int, default=None, help='Port to run the HTTP settings interface on. If omitted, the web server is disabled.')
+def main(verbose: int, web_port: int | None):
     """Runs the Tally Light service, monitoring OBS and controlling the light."""
     levels = [logging.WARNING, logging.INFO, logging.DEBUG]
     level = levels[min(len(levels) - 1, verbose)]
@@ -154,6 +158,10 @@ def main(verbose: int):
     observer.schedule(event_handler, path='.', recursive=False)
     observer.start()
     logging.info("Started .env file watcher.")
+
+    # Conditionally start the background web server
+    if web_port is not None:
+        start_server(web_port)
 
     controller: TallyController | None = None
     try:

@@ -24,6 +24,7 @@
 # ----------------------------------------------------------------------------------------------------------------------
 from pydantic_settings import BaseSettings, SettingsConfigDict
 import logging
+import dotenv
 
 
 
@@ -54,6 +55,7 @@ class Settings(BaseSettings):
 settings = Settings()  # type: ignore
 
 
+# ----------------------------------------------------------------------------------------------------------------------
 def reload_settings():
     """Reloads settings from the .env file by updating the global settings object in-place."""
     logging.info("Reloading settings from .env file...")
@@ -63,6 +65,16 @@ def reload_settings():
             setattr(settings, field, getattr(new_settings, field))
     except Exception:
         logging.exception("Failed to reload settings. Keeping previous settings.")
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+def update_env_file(updates: dict):
+    """Updates the given key-value pairs in the .env file."""
+    logging.info("Saving updated settings to .env file...")
+    for key, value in updates.items():
+        dotenv.set_key('.env', key, value)
+    reload_settings()
+
 
 
 
