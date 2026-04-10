@@ -23,69 +23,119 @@
 # Imports
 # ----------------------------------------------------------------------------------------------------------------------
 import logging
+import threading
 import time
 import click
 from obswebsocket import obsws, events, requests
+from watchdog.observers import Observer
+from watchdog.events import FileSystemEventHandler
 
 from tally.light import TallyLight
-from tally.settings import settings
+from tally.settings import settings, reload_settings
 from tally.types import Color, TallyState
 
 
 
 
 # ======================================================================================================================
-# Global Variables
+# Tally Controller Class
 # ----------------------------------------------------------------------------------------------------------------------
-client = obsws(settings.obs_ip, settings.obs_port, settings.obs_secret)
-tally = TallyLight(settings.tally_device, settings.tally_baudrate)
-state = TallyState.Idle
+class TallyController:
+    """Manages the connection to OBS and the physical tally light, and handles state changes."""
+
+    def __init__(self):
+        logging.info("Initializing Tally Controller...")
+        self.state = TallyState.Idle
+        self.tally: TallyLight | None = None
+        self.client: obsws | None = None
+        self._connect()
+
+    def _connect(self):
+        """Establishes connections to the Tally Light and OBS."""
+        logging.info("Connecting to services...")
+        self.tally = TallyLight(settings.tally_device, settings.tally_baudrate)
+        self.client = obsws(settings.obs_ip, settings.obs_port, settings.obs_secret)
+
+        self.client.register(self.on_program, events.CurrentProgramSceneChanged)
+        self.client.register(self.on_preview, events.CurrentPreviewSceneChanged)
+        self.client.connect()
+
+        # Set initial state based on current OBS scenes
+        if self.client.call(requests.GetCurrentProgramScene()).getSceneName() == settings.obs_scene:
+            self.state = TallyState.Program
+        elif self.client.call(requests.GetCurrentPreviewScene()).getSceneName() == settings.obs_scene:
+            self.state = TallyState.Preview
+        else:
+            self.state = TallyState.Idle
+        logging.info("Initial state read from OBS: %s", self.state)
+        self.update()
+
+    def disconnect(self):
+        """Disconnects from OBS and closes the serial port."""
+        logging.info("Disconnecting from services...")
+        if self.client:
+            self.client.disconnect()
+        if self.tally:
+            self.tally.close()
+
+    def update(self):
+        """Updates the physical tally light based on the current state."""
+        if not self.tally:
+            return
+        match self.state:
+            case TallyState.Program:
+                self.tally.set_color(Color.Red)
+            case TallyState.Preview:
+                self.tally.set_color(Color.Green)
+            case TallyState.Idle:
+                self.tally.set_color(Color.Black)
+        logging.info("Tally state updated to %s", self.state.name)
+
+    def on_preview(self, message):
+        """Handles the OBS event for a preview scene change."""
+        scene = message.getSceneName()
+        selected = scene == settings.obs_scene
+        logging.debug("Preview scene changed. Monitored scene selected: %s", selected)
+
+        if self.state == TallyState.Idle and selected:
+            self.state = TallyState.Preview
+            self.update()
+        elif self.state == TallyState.Preview and not selected:
+            self.state = TallyState.Idle
+            self.update()
+
+    def on_program(self, message):
+        """Handles the OBS event for a program scene change."""
+        scene = message.getSceneName()
+        selected = scene == settings.obs_scene
+        logging.debug("Program scene changed. Monitored scene selected: %s", selected)
+
+        if selected:
+            self.state = TallyState.Program
+            self.update()
+        elif self.state == TallyState.Program and self.client:
+            # If our scene is no longer on-air, it might have moved to preview
+            current_preview = self.client.call(requests.GetCurrentPreviewScene()).getSceneName()
+            if current_preview == settings.obs_scene:
+                self.state = TallyState.Preview
+            else:
+                self.state = TallyState.Idle
+            self.update()
 
 
 
 
 # ======================================================================================================================
-# Helper Functions
+# File Watcher for .env
 # ----------------------------------------------------------------------------------------------------------------------
-def update():
-    match state:
-        case TallyState.Program:
-            tally.set_color(Color.Red)
-        case TallyState.Preview:
-            tally.set_color(Color.Green)
-        case TallyState.Idle:
-            tally.set_color(Color.Black)
+RESTART_FLAG = threading.Event()
 
-
-# ----------------------------------------------------------------------------------------------------------------------
-def on_preview(message):
-    scene = message.getSceneName()
-    selected = scene == settings.obs_scene
-    logging.debug("Preview: %s", selected)
-    global state
-    if state == TallyState.Idle and selected:
-        state = TallyState.Preview
-        update()
-    elif state == TallyState.Preview and not selected:
-        state = TallyState.Idle
-        update()
-
-
-# ----------------------------------------------------------------------------------------------------------------------
-def on_program(message):
-    scene = message.getSceneName()
-    selected = scene == settings.obs_scene
-    logging.debug("Program: %s", selected)
-    global state
-    if selected:
-        state = TallyState.Program
-        update()
-    elif state == TallyState.Program:
-        state = TallyState.Preview
-        update()
-
-
-
+class EnvFileEventHandler(FileSystemEventHandler):
+    """Event handler that sets a flag when the .env file is modified."""
+    def on_modified(self, event):
+        if not event.is_directory and event.src_path.endswith('.env'):
+            logging.warning(".env file modified. Flagging for application restart.")
+            RESTART_FLAG.set()
 
 # ======================================================================================================================
 # Main Function
@@ -93,36 +143,46 @@ def on_program(message):
 @click.command()
 @click.option('--verbose', '-v', count=True, help='Increase output verbosity (e.g., -v, -vv, -vvv)')
 def main(verbose: int):
+    """Runs the Tally Light service, monitoring OBS and controlling the light."""
     levels = [logging.WARNING, logging.INFO, logging.DEBUG]
     level = levels[min(len(levels) - 1, verbose)]
-    logging.basicConfig(level=level)
+    logging.basicConfig(level=level, format='%(asctime)s - %(levelname)s - %(message)s')
 
-    print('Initializing...')
+    # Set up and start the .env file watcher in a background thread
+    event_handler = EnvFileEventHandler()
+    observer = Observer()
+    observer.schedule(event_handler, path='.', recursive=False)
+    observer.start()
+    logging.info("Started .env file watcher.")
 
-    client.register(on_program, events.CurrentProgramSceneChanged)
-    client.register(on_preview, events.CurrentPreviewSceneChanged)
-    client.connect()
-
-    global state
-    if client.call(requests.GetCurrentProgramScene()).getSceneName() == settings.obs_scene:
-        state = TallyState.Program
-    elif client.call(requests.GetCurrentPreviewScene()).getSceneName() == settings.obs_scene:
-        state = TallyState.Preview
-    else:
-        state = TallyState.Idle
-    logging.info("Read state: %s", state)
-
-    update()
-
-    print('Initialization complete')
-    print('Looping... (ctrl+c to exit)')
-
+    controller: TallyController | None = None
     try:
         while True:
-            time.sleep(5)
-            logging.debug("Current state: %s", state)
+            if controller is None or RESTART_FLAG.is_set():
+                if controller:
+                    controller.disconnect()
+
+                RESTART_FLAG.clear()
+                reload_settings()
+
+                try:
+                    controller = TallyController()
+                    logging.info("Controller (re)started successfully.")
+                except Exception:
+                    logging.exception("Failed to start TallyController. Retrying in 10 seconds...")
+                    controller = None  # Ensure controller is None on failure
+                    time.sleep(10)
+                    continue  # Skip to next loop iteration
+
+            time.sleep(1)  # Main loop polling interval
     except KeyboardInterrupt:
-        pass
+        print("\nCtrl+C received. Shutting down.")
+    finally:
+        if controller:
+            controller.disconnect()
+        observer.stop()
+        observer.join()
+        logging.info("Shutdown complete.")
 
 
 

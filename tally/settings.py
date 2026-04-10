@@ -23,6 +23,7 @@
 # Imports
 # ----------------------------------------------------------------------------------------------------------------------
 from pydantic_settings import BaseSettings, SettingsConfigDict
+import logging
 
 
 
@@ -50,7 +51,18 @@ class Settings(BaseSettings):
 # ======================================================================================================================
 # Settings Singleton
 # ----------------------------------------------------------------------------------------------------------------------
-settings = Settings()
+settings = Settings()  # type: ignore
+
+
+def reload_settings():
+    """Reloads settings from the .env file by updating the global settings object in-place."""
+    logging.info("Reloading settings from .env file...")
+    try:
+        new_settings = Settings()  # type: ignore
+        for field in Settings.model_fields:
+            setattr(settings, field, getattr(new_settings, field))
+    except Exception:
+        logging.exception("Failed to reload settings. Keeping previous settings.")
 
 
 

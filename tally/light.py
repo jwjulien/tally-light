@@ -46,6 +46,13 @@ class TallyLight:
 
 
 # ----------------------------------------------------------------------------------------------------------------------
+    def close(self):
+        """Closes the serial port connection."""
+        if self._serial and self._serial.is_open:
+            logging.info("Closing serial port %s", self._serial.port)
+            self._serial.close()
+
+# ----------------------------------------------------------------------------------------------------------------------
     def set_color(self, color: Color):
         """Set the tally light to a predefined simple color."""
         self._serial.write(bytes(color.value, 'utf-8'))
