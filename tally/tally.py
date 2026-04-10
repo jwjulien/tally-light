@@ -26,21 +26,9 @@ import time
 import enum
 from obswebsocket import obsws, events, requests
 import serial
+import sys
 
-
-
-
-# ======================================================================================================================
-# Configuration Settings
-# TODO: Move these to Pydantic settings and .env file.
-# ----------------------------------------------------------------------------------------------------------------------
-Scene = "Randy Front"
-Ip = '192.168.1.4'
-Port = 4455
-Secret = 'Secret'
-
-Device = '/dev/ttyUSB0'
-Baudrate = 115200
+from tally.settings import settings
 
 
 
@@ -48,8 +36,12 @@ Baudrate = 115200
 # ======================================================================================================================
 # Global Variables
 # ----------------------------------------------------------------------------------------------------------------------
-client = obsws(Ip, Port, Secret)
-tally = serial.Serial(Device, Baudrate, timeout=1)
+client = obsws(settings.obs_ip, settings.obs_port, settings.obs_secret)
+try:
+    tally = serial.Serial(settings.tally_device, settings.tally_baudrate, timeout=1)
+except serial.SerialException as e:
+    print(f"Error opening serial port {settings.tally_device}: {e}", file=sys.stderr)
+    sys.exit(1)
 
 class TallyState(enum.Enum):
   Idle = 'idle'
@@ -78,7 +70,7 @@ def update():
 # ----------------------------------------------------------------------------------------------------------------------
 def on_preview(message):
   scene = message.getSceneName()
-  selected = scene == Scene
+  selected = scene == settings.obs_scene
 #  print(f"Preview: {selected}")
   global state
   if state == TallyState.Idle and selected:
@@ -92,7 +84,7 @@ def on_preview(message):
 # ----------------------------------------------------------------------------------------------------------------------
 def on_program(message):
   scene = message.getSceneName()
-  selected = scene == Scene
+  selected = scene == settings.obs_scene
 #  print(f"Program: {selected}")
   global state
   if selected:
@@ -113,9 +105,9 @@ def main():
     client.register(on_preview, events.CurrentPreviewSceneChanged)
     client.connect()
 
-    if client.call(requests.GetCurrentProgramScene()).getSceneName() == Scene:
+    if client.call(requests.GetCurrentProgramScene()).getSceneName() == settings.obs_scene:
         state = TallyState.Program
-    elif client.call(requests.GetCurrentPreviewScene()).getSceneName() == Scene:
+    elif client.call(requests.GetCurrentPreviewScene()).getSceneName() == settings.obs_scene:
         state = TallyState.Preview
     else:
         state = TallyState.Idle
