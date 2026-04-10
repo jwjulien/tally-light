@@ -108,7 +108,7 @@ def on_program(message):
 # ======================================================================================================================
 # Main Function
 # ----------------------------------------------------------------------------------------------------------------------
-def run():
+def main():
     client.register(on_program, events.CurrentProgramSceneChanged)
     client.register(on_preview, events.CurrentPreviewSceneChanged)
     client.connect()

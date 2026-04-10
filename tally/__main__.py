@@ -24,7 +24,7 @@
 # ----------------------------------------------------------------------------------------------------------------------
 from time import time
 
-from tally.tally import run
+from tally.tally import main
 
 
 
@@ -37,7 +37,7 @@ if __name__ == '__main__':
     time.sleep(10)
 
     print('Starting TallyLight...')
-    run()
+    main()
 
 
 
