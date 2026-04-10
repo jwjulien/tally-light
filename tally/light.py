@@ -25,9 +25,8 @@
 import logging
 
 import serial
-import sys
 
-from tally.types import Color
+from tally.enums import Color
 
 
 

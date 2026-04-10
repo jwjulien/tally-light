@@ -1,5 +1,5 @@
 # ======================================================================================================================
-#      File:  /tally/types.py
+#      File:  /tally/enums.py
 #   Project:  Tally Light
 #    Author:  Jared Julien <jaredjulien@exsystems.net>
 # Copyright:  (c) 2026 Jared Julien, eX Systems

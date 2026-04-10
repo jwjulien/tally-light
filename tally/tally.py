@@ -33,7 +33,7 @@ from watchdog.events import FileSystemEventHandler
 
 from tally.light import TallyLight
 from tally.settings import settings, reload_settings
-from tally.types import Color, TallyState
+from tally.enums import Color, TallyState
 from tally.web import start_server, IDENTIFY_MODE
 
 
