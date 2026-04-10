@@ -28,6 +28,7 @@ import urllib.parse
 import socket
 import ipaddress
 import concurrent.futures
+import serial.tools.list_ports
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from tally.settings import settings, update_env_file
@@ -82,7 +83,10 @@ HTML_TEMPLATE = """
             <input type="password" name="OBS_SECRET" value="{obs_secret}">
 
             <label>Tally Device:</label>
-            <input type="text" name="TALLY_DEVICE" value="{tally_device}">
+            <input type="text" name="TALLY_DEVICE" value="{tally_device}" list="tally-devices">
+            <datalist id="tally-devices">
+                {device_options}
+            </datalist>
 
             <label>Tally Baudrate:</label>
             <input type="number" name="TALLY_BAUDRATE" value="{tally_baudrate}">
@@ -145,6 +149,12 @@ def discover_obs_ips(port):
     return discovered
 
 
+# ----------------------------------------------------------------------------------------------------------------------
+def discover_serial_ports():
+    """Returns a list of available serial ports on the host machine."""
+    return [port.device for port in serial.tools.list_ports.comports()]
+
+
 # ======================================================================================================================
 # HTTP Handler
 # ----------------------------------------------------------------------------------------------------------------------
@@ -158,6 +168,10 @@ class SettingsHandler(BaseHTTPRequestHandler):
         discovered_ips = discover_obs_ips(settings.obs_port)
         ip_options = "\n                ".join(f'<option value="{ip}">' for ip in discovered_ips)
 
+        # Scan local hardware for serial ports
+        discovered_ports = discover_serial_ports()
+        device_options = "\n                ".join(f'<option value="{port}">' for port in discovered_ports)
+
         identify_text = "Stop Identifying" if IDENTIFY_MODE.is_set() else "Identify Device"
         identify_color = "#dc3545" if IDENTIFY_MODE.is_set() else "#28a745"
 
@@ -170,7 +184,8 @@ class SettingsHandler(BaseHTTPRequestHandler):
             obs_secret=settings.obs_secret,
             tally_device=settings.tally_device,
             tally_baudrate=settings.tally_baudrate,
-            ip_options=ip_options
+            ip_options=ip_options,
+            device_options=device_options
         )
         self.wfile.write(html.encode('utf-8'))
 
