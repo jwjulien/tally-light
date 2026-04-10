@@ -23,12 +23,11 @@
 # Imports
 # ----------------------------------------------------------------------------------------------------------------------
 import time
-import enum
 from obswebsocket import obsws, events, requests
-import serial
-import sys
 
+from tally.light import TallyLight
 from tally.settings import settings
+from tally.types import Color, TallyState
 
 
 
@@ -37,17 +36,7 @@ from tally.settings import settings
 # Global Variables
 # ----------------------------------------------------------------------------------------------------------------------
 client = obsws(settings.obs_ip, settings.obs_port, settings.obs_secret)
-try:
-    tally = serial.Serial(settings.tally_device, settings.tally_baudrate, timeout=1)
-except serial.SerialException as e:
-    print(f"Error opening serial port {settings.tally_device}: {e}", file=sys.stderr)
-    sys.exit(1)
-
-class TallyState(enum.Enum):
-  Idle = 'idle'
-  Preview = 'preview'
-  Program = 'program'
-
+tally = TallyLight(settings.tally_device, settings.tally_baudrate)
 state = TallyState.Idle
 
 
@@ -57,42 +46,41 @@ state = TallyState.Idle
 # Helper Functions
 # ----------------------------------------------------------------------------------------------------------------------
 def update():
-  match state:
-    case TallyState.Program:
-      cmd = 'R'
-    case TallyState.Preview:
-      cmd = 'G'
-    case TallyState.Idle:
-      cmd = 'K'
-  tally.write(bytes(cmd, 'utf-8'))
+    match state:
+        case TallyState.Program:
+            tally.set_color(Color.Red)
+        case TallyState.Preview:
+            tally.set_color(Color.Green)
+        case TallyState.Idle:
+            tally.set_color(Color.Black)
 
 
 # ----------------------------------------------------------------------------------------------------------------------
 def on_preview(message):
-  scene = message.getSceneName()
-  selected = scene == settings.obs_scene
-#  print(f"Preview: {selected}")
-  global state
-  if state == TallyState.Idle and selected:
-    state = TallyState.Preview
-    update()
-  elif state == TallyState.Preview and not selected:
-    state = TallyState.Idle
-    update()
+    scene = message.getSceneName()
+    selected = scene == settings.obs_scene
+    #  print(f"Preview: {selected}")
+    global state
+    if state == TallyState.Idle and selected:
+        state = TallyState.Preview
+        update()
+    elif state == TallyState.Preview and not selected:
+        state = TallyState.Idle
+        update()
 
 
 # ----------------------------------------------------------------------------------------------------------------------
 def on_program(message):
-  scene = message.getSceneName()
-  selected = scene == settings.obs_scene
-#  print(f"Program: {selected}")
-  global state
-  if selected:
-    state = TallyState.Program
-    update()
-  elif state == TallyState.Program:
-    state = TallyState.Preview
-    update()
+    scene = message.getSceneName()
+    selected = scene == settings.obs_scene
+#    print(f"Program: {selected}")
+    global state
+    if selected:
+        state = TallyState.Program
+        update()
+    elif state == TallyState.Program:
+        state = TallyState.Preview
+        update()
 
 
 
