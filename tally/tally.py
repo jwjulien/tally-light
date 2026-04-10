@@ -64,14 +64,53 @@ class TallyController:
         self.client.connect()
 
         # Set initial state based on current OBS scenes
-        if self.client.call(requests.GetCurrentProgramScene()).getSceneName() == settings.obs_scene:
+        program_scene = self.client.call(requests.GetCurrentProgramScene()).getSceneName()
+        try:
+            preview_scene = self.client.call(requests.GetCurrentPreviewScene()).getSceneName()
+        except Exception:
+            preview_scene = None
+
+        if self._is_source_in_scene(settings.obs_source_name, program_scene):
             self.state = TallyState.Program
-        elif self.client.call(requests.GetCurrentPreviewScene()).getSceneName() == settings.obs_scene:
+        elif preview_scene and self._is_source_in_scene(settings.obs_source_name, preview_scene):
             self.state = TallyState.Preview
         else:
             self.state = TallyState.Idle
         logging.info("Initial state read from OBS: %s", self.state)
         self.update()
+
+    def _is_source_in_scene(self, target_source: str, scene_name: str, visited: set | None = None) -> bool:
+        """Recursively checks if a target source is present within a scene."""
+        if visited is None:
+            visited = set()
+
+        # Prevent infinite loops if scenes contain each other recursively
+        if scene_name in visited:
+            return False
+        visited.add(scene_name)
+
+        if scene_name == target_source:
+            return True
+
+        if not self.client:
+            return False
+
+        try:
+            # Fetch the items contained inside this scene/group
+            response = self.client.call(requests.GetSceneItemList(sceneName=scene_name))
+            items = response.getSceneItems()
+            if items:
+                for item in items:
+                    print(item)
+                    source_name = item.get('sourceName') if isinstance(item, dict) else getattr(item, 'sourceName', None)
+                    if source_name and self._is_source_in_scene(target_source, source_name, visited):
+                        return True
+        except Exception:
+            # Expected behavior when querying a base source (like a camera) instead of a scene
+            pass
+
+        return False
+
 
     def disconnect(self):
         """Disconnects from OBS and closes the serial port."""
@@ -102,32 +141,36 @@ class TallyController:
     def on_preview(self, message):
         """Handles the OBS event for a preview scene change."""
         scene = message.getSceneName()
-        selected = scene == settings.obs_scene
-        logging.debug("Preview scene changed. Monitored scene selected: %s", selected)
 
-        if self.state == TallyState.Idle and selected:
-            self.state = TallyState.Preview
-            self.update()
-        elif self.state == TallyState.Preview and not selected:
-            self.state = TallyState.Idle
-            self.update()
+        def process_preview():
+            selected = self._is_source_in_scene(settings.obs_source_name, scene)
+            logging.debug("Preview scene changed. Monitored source active: %s", selected)
+
+            if self.state == TallyState.Idle and selected:
+                self.state = TallyState.Preview
+                self.update()
+            elif self.state == TallyState.Preview and not selected:
+                self.state = TallyState.Idle
+                self.update()
+
+        threading.Thread(target=process_preview, daemon=True).start()
 
     def on_program(self, message):
         """Handles the OBS event for a program scene change."""
         scene = message.getSceneName()
-        selected = scene == settings.obs_scene
-        logging.debug("Program scene changed. Monitored scene selected: %s", selected)
 
-        if selected:
-            self.state = TallyState.Program
-            self.update()
-        elif self.state == TallyState.Program and self.client:
-            # If our scene is no longer on-air, it might have moved to preview
-            # This call must be made asynchronously to avoid deadlocking the OBS event listener thread
-            def check_preview_state():
+        def process_program():
+            selected = self._is_source_in_scene(settings.obs_source_name, scene)
+            logging.debug("Program scene changed. Monitored source active: %s", selected)
+
+            if selected:
+                self.state = TallyState.Program
+                self.update()
+            elif self.state == TallyState.Program and self.client:
+                # If our scene is no longer on-air, it might have moved to preview
                 try:
                     current_preview = self.client.call(requests.GetCurrentPreviewScene()).getSceneName()
-                    if current_preview == settings.obs_scene:
+                    if self._is_source_in_scene(settings.obs_source_name, current_preview):
                         self.state = TallyState.Preview
                     else:
                         self.state = TallyState.Idle
@@ -136,7 +179,7 @@ class TallyController:
                     self.state = TallyState.Idle
                 self.update()
 
-            threading.Thread(target=check_preview_state, daemon=True).start()
+        threading.Thread(target=process_program, daemon=True).start()
 
 
 

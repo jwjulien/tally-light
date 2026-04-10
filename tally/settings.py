@@ -37,7 +37,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file='.env', env_file_encoding='utf-8', extra='ignore')
 
     # OBS Websocket Configuration
-    obs_scene: str
+    obs_source_name: str
     obs_ip: str
     obs_port: int = 4455
     obs_secret: str

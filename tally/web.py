@@ -68,7 +68,7 @@ HTML_TEMPLATE = """
         </div>
         <form method="POST" action="/">
             <label>OBS Scene:</label>
-            <input type="text" name="OBS_SCENE" value="{obs_scene}">
+            <input type="text" name="OBS_SOURCE_NAME" value="{obs_source_name}">
 
             <label>OBS IP:</label>
             <input type="text" name="OBS_IP" value="{obs_ip}" list="obs-ips">
@@ -178,7 +178,7 @@ class SettingsHandler(BaseHTTPRequestHandler):
         html = HTML_TEMPLATE.format(
             identify_text=identify_text,
             identify_color=identify_color,
-            obs_scene=settings.obs_scene,
+            obs_source_name=settings.obs_source_name,
             obs_ip=settings.obs_ip,
             obs_port=settings.obs_port,
             obs_secret=settings.obs_secret,
