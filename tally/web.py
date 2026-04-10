@@ -32,6 +32,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from tally.settings import settings, update_env_file
 
+IDENTIFY_MODE = threading.Event()
+
 
 
 
@@ -46,17 +48,24 @@ HTML_TEMPLATE = """
     <style>
         body {{ font-family: sans-serif; margin: 40px; background-color: #f4f4f9; }}
         .container {{ background: #fff; padding: 20px 40px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); max-width: 400px; }}
-        h1 {{ font-size: 24px; color: #333; }}
+        .header-row {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; }}
+        h1 {{ font-size: 24px; color: #333; margin: 0; }}
         label {{ font-weight: bold; font-size: 14px; color: #555; }}
         input {{ margin-top: 5px; margin-bottom: 15px; padding: 8px; width: 100%; box-sizing: border-box; border: 1px solid #ccc; border-radius: 4px; }}
         input[type="submit"] {{ background: #0056b3; color: white; border: none; cursor: pointer; font-size: 16px; padding: 10px; margin-top: 10px; }}
         input[type="submit"]:hover {{ background: #004494; }}
+        .btn-identify {{ background: {identify_color} !important; margin: 0 !important; width: auto !important; padding: 6px 12px !important; }}
     </style>
 </head>
 <body>
     <div class="container">
-        <h1>Tally Light Settings</h1>
-        <form method="POST">
+        <div class="header-row">
+            <h1>Tally Light</h1>
+            <form method="POST" action="/identify" style="margin: 0;">
+                <input type="submit" class="btn-identify" value="{identify_text}">
+            </form>
+        </div>
+        <form method="POST" action="/">
             <label>OBS Scene:</label>
             <input type="text" name="OBS_SCENE" value="{obs_scene}">
 
@@ -149,7 +158,12 @@ class SettingsHandler(BaseHTTPRequestHandler):
         discovered_ips = discover_obs_ips(settings.obs_port)
         ip_options = "\n                ".join(f'<option value="{ip}">' for ip in discovered_ips)
 
+        identify_text = "Stop Identifying" if IDENTIFY_MODE.is_set() else "Identify Device"
+        identify_color = "#dc3545" if IDENTIFY_MODE.is_set() else "#28a745"
+
         html = HTML_TEMPLATE.format(
+            identify_text=identify_text,
+            identify_color=identify_color,
             obs_scene=settings.obs_scene,
             obs_ip=settings.obs_ip,
             obs_port=settings.obs_port,
@@ -161,6 +175,18 @@ class SettingsHandler(BaseHTTPRequestHandler):
         self.wfile.write(html.encode('utf-8'))
 
     def do_POST(self):
+        if self.path == '/identify':
+            if IDENTIFY_MODE.is_set():
+                IDENTIFY_MODE.clear()
+                logging.info("Identify mode disabled.")
+            else:
+                IDENTIFY_MODE.set()
+                logging.info("Identify mode enabled.")
+            self.send_response(303)
+            self.send_header("Location", "/")
+            self.end_headers()
+            return
+
         content_length = int(self.headers['Content-Length'])
         post_data = self.rfile.read(content_length).decode('utf-8')
         fields = urllib.parse.parse_qs(post_data, keep_blank_values=True)

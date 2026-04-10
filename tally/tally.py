@@ -34,7 +34,7 @@ from watchdog.events import FileSystemEventHandler
 from tally.light import TallyLight
 from tally.settings import settings, reload_settings
 from tally.types import Color, TallyState
-from tally.web import start_server
+from tally.web import start_server, IDENTIFY_MODE
 
 
 
@@ -85,6 +85,11 @@ class TallyController:
         """Updates the physical tally light based on the current state."""
         if not self.tally:
             return
+
+        # Defer to the identify flash sequence if mode is active
+        if IDENTIFY_MODE.is_set():
+            return
+
         match self.state:
             case TallyState.Program:
                 self.tally.set_color(Color.Red)
@@ -164,6 +169,9 @@ def main(verbose: int, web_port: int | None):
         start_server(web_port)
 
     controller: TallyController | None = None
+    was_identifying = False
+    identify_blink = False
+
     try:
         while True:
             if controller is None or RESTART_FLAG.is_set():
@@ -181,6 +189,20 @@ def main(verbose: int, web_port: int | None):
                     controller = None  # Ensure controller is None on failure
                     time.sleep(10)
                     continue  # Skip to next loop iteration
+
+            # Handle identify feature blinking (toggles state every 1s loop)
+            if IDENTIFY_MODE.is_set():
+                was_identifying = True
+                identify_blink = not identify_blink
+                if controller and controller.tally:
+                    if identify_blink:
+                        controller.tally.set_color(Color.Cyan)
+                    else:
+                        controller.tally.set_color(Color.Black)
+            elif was_identifying:
+                was_identifying = False
+                if controller:
+                    controller.update()
 
             time.sleep(1)  # Main loop polling interval
     except KeyboardInterrupt:
