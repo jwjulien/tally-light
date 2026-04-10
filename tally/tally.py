@@ -123,12 +123,20 @@ class TallyController:
             self.update()
         elif self.state == TallyState.Program and self.client:
             # If our scene is no longer on-air, it might have moved to preview
-            current_preview = self.client.call(requests.GetCurrentPreviewScene()).getSceneName()
-            if current_preview == settings.obs_scene:
-                self.state = TallyState.Preview
-            else:
-                self.state = TallyState.Idle
-            self.update()
+            # This call must be made asynchronously to avoid deadlocking the OBS event listener thread
+            def check_preview_state():
+                try:
+                    current_preview = self.client.call(requests.GetCurrentPreviewScene()).getSceneName()
+                    if current_preview == settings.obs_scene:
+                        self.state = TallyState.Preview
+                    else:
+                        self.state = TallyState.Idle
+                except Exception as e:
+                    logging.debug("Could not verify preview scene (Studio Mode might be disabled): %s", e)
+                    self.state = TallyState.Idle
+                self.update()
+
+            threading.Thread(target=check_preview_state, daemon=True).start()
 
 
 
@@ -144,6 +152,9 @@ class EnvFileEventHandler(FileSystemEventHandler):
         if not event.is_directory and event.src_path.endswith('.env'):
             logging.warning(".env file modified. Flagging for application restart.")
             RESTART_FLAG.set()
+
+
+
 
 # ======================================================================================================================
 # Main Function
