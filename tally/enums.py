@@ -31,6 +31,7 @@ import enum
 # Enumerations
 # ----------------------------------------------------------------------------------------------------------------------
 class TallyState(enum.Enum):
+    Init = 'init'
     Idle = 'idle'
     Preview = 'preview'
     Program = 'program'

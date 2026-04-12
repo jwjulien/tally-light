@@ -36,26 +36,43 @@ from tally.enums import Color
 # ----------------------------------------------------------------------------------------------------------------------
 class TallyLight:
     """Wrapper for the physical tally light serial connection."""
-    def __init__(self, device: str, baudrate: int):
+    def __init__(self, device: str, baudrate: int = 115200):
         self.device = device
         self.baudrate = baudrate
         self._serial = None
-        self.connect()
 
+
+# ----------------------------------------------------------------------------------------------------------------------
+    def _find_device(self):
+        """Scans for the likely tally light if the primary device fails."""
+        ports = serial.tools.list_ports.comports()
+        for port in ports:
+            # Common USB-Serial identifiers or looking for your specific manufacturer
+            if any(term in port.description for term in ["CH340", "CP2102", "USB Serial"]):
+                # TODO: Go one step further, connect at 115200 baud and send a 'v' command to confirm it returns "Tally Light v1.0"
+                logging.info("Auto-discovered tally light on %s", port.device)
+                return port.device
+        return None
 
 # ----------------------------------------------------------------------------------------------------------------------
     def connect(self):
         """Attempts to establish the serial connection."""
         if self._serial and self._serial.is_open:
             return True
-        try:
-            self._serial = serial.Serial(self.device, self.baudrate, timeout=1)
-            logging.info("Connected to tally light on %s", self.device)
-            return True
-        except serial.SerialException as e:
-            logging.debug("Could not connect to tally light on %s: %s", self.device, e)
-            self._serial = None
-            return False
+
+        target_ports = [self.device, self._find_device()]
+        for port in target_ports:
+            if not port: continue
+            try:
+                self._serial = serial.Serial(port, self.baudrate, timeout=1)
+                self._serial.write(b'v')
+                if self._serial.readline().strip() == b'Tally Light v1.0':
+                    logging.info("Connected to tally light on %s", port)
+                    return True
+            except Exception:
+                continue
+        self._serial = None
+        return False
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -68,6 +85,19 @@ class TallyLight:
             except serial.SerialException:
                 pass
         self._serial = None
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+    def heartbeat(self):
+        """Sends the no-op character to reset the firmware's 5s timeout."""
+        self._write(b'!')
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+    def identify(self):
+        """Triggers the firmware-side identify flash sequence."""
+        self._write(b'I')
+
 
 # ----------------------------------------------------------------------------------------------------------------------
     def _write(self, data: bytes):

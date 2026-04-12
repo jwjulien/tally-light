@@ -26,6 +26,7 @@ import logging
 import threading
 import time
 import socket
+import traceback
 import click
 from obswebsocket import obsws, events, requests
 from watchdog.observers import Observer
@@ -48,36 +49,82 @@ class TallyController:
     def __init__(self):
         logging.info("Initializing Tally Controller...")
         logging.info("Current Hostname: %s", socket.gethostname())
-        self.state = TallyState.Idle
-        self.tally: TallyLight | None = None
-        self.client: obsws | None = None
-        self._connect()
+        self.state = TallyState.Init
+        self.tally: TallyLight | None = TallyLight(settings.tally_device)
+        self.client: obsws | None = obsws(settings.obs_ip, settings.obs_port, settings.obs_secret)
+        self.running = True
 
-    def _connect(self):
-        """Establishes connections to the Tally Light and OBS."""
-        logging.info("Connecting to services...")
-        self.tally = TallyLight(settings.tally_device, settings.tally_baudrate)
-        self.client = obsws(settings.obs_ip, settings.obs_port, settings.obs_secret)
+        # Start a management thread for persistent connection and heartbeat
+        self.thread = threading.Thread(target=self._maintenance_loop, daemon=True)
+        self.thread.start()
 
-        self.client.register(self.on_program, events.CurrentProgramSceneChanged)
-        self.client.register(self.on_preview, events.CurrentPreviewSceneChanged)
-        self.client.connect()
 
-        # Set initial state based on current OBS scenes
-        program_scene = self.client.call(requests.GetCurrentProgramScene()).getSceneName()
+    def _maintenance_loop(self):
+        """Background thread to handle reconnections and the 5s heartbeat."""
+        while self.running:
+            try:
+                if not self.client.ws or not self.client.ws.connected:
+                    logging.info("Attempting to connect to OBS...")
+                    self.client.connect()
+                    self._setup_obs_handlers()
+                    self.sync_state()
+
+                # Reset firmware timeout (Firmware TIMEOUT_MS is 5000)
+                self.update_hardware()
+
+            except Exception as e:
+                logging.debug("OBS Connection waiting... %s", e)
+
+            time.sleep(3) # Pulse every 3s to stay safely under the 5s firmware timeout
+
+
+    def _setup_obs_handlers(self):
+        """Register specific Studio Mode events."""
+        self.client.register(self.on_state_change, events.CurrentProgramSceneChanged)
+        self.client.register(self.on_state_change, events.CurrentPreviewSceneChanged)
+
+
+    def sync_state(self):
+        """Query OBS directly to set the initial light state."""
+        state = TallyState.Idle
         try:
-            preview_scene = self.client.call(requests.GetCurrentPreviewScene()).getSceneName()
-        except Exception:
-            preview_scene = None
+            prog = self.client.call(requests.GetCurrentProgramScene()).getSceneName()
+            prev = self.client.call(requests.GetCurrentPreviewScene()).getSceneName()
 
-        if self._is_source_in_scene(settings.obs_source_name, program_scene):
-            self.state = TallyState.Program
-        elif preview_scene and self._is_source_in_scene(settings.obs_source_name, preview_scene):
-            self.state = TallyState.Preview
-        else:
-            self.state = TallyState.Idle
-        logging.info("Initial state read from OBS: %s", self.state)
-        self.update()
+            if self._is_source_in_scene(settings.obs_source_name, prog):
+                state = TallyState.Program
+            elif self._is_source_in_scene(settings.obs_source_name, prev):
+                state = TallyState.Preview
+        except Exception:
+            traceback.print_exc()
+        if state != self.state:
+            logging.info('State changed from %s to %s', self.state, state)
+            self.state = state
+            self.update_hardware()
+
+
+    def update(self):
+        self.update_hardware()
+
+
+    def on_state_change(self, _):
+        """Triggered on any scene change; logic is unified for Studio Mode."""
+        # Use a small delay to allow OBS to finish the transition
+        threading.Timer(0.1, self.sync_state).start()
+
+
+    def update_hardware(self):
+        """Pushes the current state to the serial device."""
+        if IDENTIFY_MODE.is_set():
+            self.tally.identify()
+            IDENTIFY_MODE.clear() # Firmware handles the blink loop now
+            return
+
+        match self.state:
+            case TallyState.Program: self.tally.set_color(Color.Red)
+            case TallyState.Preview: self.tally.set_color(Color.Green)
+            case TallyState.Idle:    self.tally.set_color(Color.Black)
+
 
     def _is_source_in_scene(self, target_source: str, scene_name: str, visited: set | None = None) -> bool:
         """Recursively checks if a target source is present within a scene."""
@@ -115,72 +162,12 @@ class TallyController:
     def disconnect(self):
         """Disconnects from OBS and closes the serial port."""
         logging.info("Disconnecting from services...")
+        self.running = False
+        self.thread.join()
         if self.client:
             self.client.disconnect()
         if self.tally:
             self.tally.close()
-
-    def update(self):
-        """Updates the physical tally light based on the current state."""
-        if not self.tally:
-            return
-
-        # Defer to the identify flash sequence if mode is active
-        if IDENTIFY_MODE.is_set():
-            return
-
-        match self.state:
-            case TallyState.Program:
-                self.tally.set_color(Color.Red)
-            case TallyState.Preview:
-                self.tally.set_color(Color.Green)
-            case TallyState.Idle:
-                self.tally.set_color(Color.Black)
-        logging.info("Tally state updated to %s", self.state.name)
-
-    def on_preview(self, message):
-        """Handles the OBS event for a preview scene change."""
-        scene = message.getSceneName()
-
-        def process_preview():
-            selected = self._is_source_in_scene(settings.obs_source_name, scene)
-            logging.debug("Preview scene changed. Monitored source active: %s", selected)
-
-            if self.state == TallyState.Idle and selected:
-                self.state = TallyState.Preview
-                self.update()
-            elif self.state == TallyState.Preview and not selected:
-                self.state = TallyState.Idle
-                self.update()
-
-        threading.Thread(target=process_preview, daemon=True).start()
-
-    def on_program(self, message):
-        """Handles the OBS event for a program scene change."""
-        scene = message.getSceneName()
-
-        def process_program():
-            selected = self._is_source_in_scene(settings.obs_source_name, scene)
-            logging.debug("Program scene changed. Monitored source active: %s", selected)
-
-            if selected:
-                self.state = TallyState.Program
-                self.update()
-            elif self.state == TallyState.Program and self.client:
-                # If our scene is no longer on-air, it might have moved to preview
-                try:
-                    current_preview = self.client.call(requests.GetCurrentPreviewScene()).getSceneName()
-                    if self._is_source_in_scene(settings.obs_source_name, current_preview):
-                        self.state = TallyState.Preview
-                    else:
-                        self.state = TallyState.Idle
-                except Exception as e:
-                    logging.debug("Could not verify preview scene (Studio Mode might be disabled): %s", e)
-                    self.state = TallyState.Idle
-                self.update()
-
-        threading.Thread(target=process_program, daemon=True).start()
-
 
 
 

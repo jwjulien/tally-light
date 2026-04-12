@@ -44,7 +44,6 @@ class Settings(BaseSettings):
 
     # Tally Light Serial Device Configuration
     tally_device: str = '/dev/ttyUSB0'
-    tally_baudrate: int = 115200
 
 
 

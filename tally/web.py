@@ -88,9 +88,6 @@ HTML_TEMPLATE = """
                 {device_options}
             </datalist>
 
-            <label>Tally Baudrate:</label>
-            <input type="number" name="TALLY_BAUDRATE" value="{tally_baudrate}">
-
             <input type="submit" value="Save Settings">
         </form>
     </div>
@@ -183,7 +180,6 @@ class SettingsHandler(BaseHTTPRequestHandler):
             obs_port=settings.obs_port,
             obs_secret=settings.obs_secret,
             tally_device=settings.tally_device,
-            tally_baudrate=settings.tally_baudrate,
             ip_options=ip_options,
             device_options=device_options
         )
